@@ -1,7 +1,7 @@
 import express, { type Express} from 'express';
 import { connectDb } from './config/db.ts';
 import cors from 'cors';
-import drinkRoutes from './routes/drinkRoutes.ts';
+import drinkRoutes, { syncDrinksAtStartup } from './routes/drinkRoutes.ts';
 import reservationRoutes from './routes/reservationRoutes.ts';
 
 const app: Express = express();
@@ -20,6 +20,7 @@ async function startServer() {
 
         app.listen(PORT, () => {
             console.log(`Servidor escuchando en el puerto ${PORT}`);
+            void syncDrinksAtStartup();
         });
 
     } catch (error) {
