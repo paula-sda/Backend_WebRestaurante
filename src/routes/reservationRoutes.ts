@@ -10,6 +10,78 @@ import { sendReservationRequest, sendReservationConfirmed} from '../services/ema
 
 const router = Router();
 
+
+// Validaar el acceso del cliente mediante email, código de reserva y número de mesa
+router.post('/login', async (req: Request, res: Response) => {
+    try {
+        const { email, reservationCode, tableNumber } = req.body;
+
+        // validar que todos los campos estén rellenos
+        if (!email || !reservationCode || !tableNumber) {
+            return res.status(400).json({
+                message: 'All login fields are required'
+            });
+        }
+
+        const normalizedEmail = String(email).trim().toLowerCase();
+        const normalizedCode = String(reservationCode).trim().toUpperCase();
+        const parsedTableNumber = Number(tableNumber);
+
+        // validar el formato del email, código de reserva y número de mesa
+        if (
+            !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) ||
+            !/^RDM-[A-F0-9]{6}$/.test(normalizedCode) ||
+            !Number.isInteger(parsedTableNumber) ||
+            parsedTableNumber < 1 ||
+            parsedTableNumber > 10
+        ) {
+            return res.status(400).json({
+                message: 'Invalid login data'
+            });
+        }
+
+        // recoger la fecha actual en formato YYYY-MM-DD para comparar con la fecha de la reserva
+        const today = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Europe/Madrid',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit'
+        }).format(new Date());
+
+        // encontrar la reserva confirmada en la base de datos
+        const reservation = await ReservationModel.findOne({
+            email: normalizedEmail,
+            reservationCode: normalizedCode,
+            date: today,
+            status: 'confirmed'
+        });
+
+        if (!reservation) {
+            return res.status(401).json({
+                message: 'No confirmed reservation found for today with these details'
+            });
+        }
+
+        return res.status(200).json({
+            message: 'Login successful',
+            customer: {
+                name: reservation.name,
+                email: reservation.email,
+                reservationCode: reservation.reservationCode,
+                tableNumber: parsedTableNumber
+            }
+        });
+
+    } catch (error) {
+        console.error('Error validating customer access:', error);
+
+        return res.status(500).json({
+            message: 'Could not validate customer access'
+        });
+    }
+});
+
+
 // Crear una nueva reserva
 router.post('/', async (req: Request, res: Response) => {
     try {
