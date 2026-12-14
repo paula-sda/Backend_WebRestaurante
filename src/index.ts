@@ -3,6 +3,7 @@ import { connectDb } from './config/db.ts';
 import cors from 'cors';
 import drinkRoutes, { syncDrinksAtStartup } from './routes/drinkRoutes.ts';
 import reservationRoutes from './routes/reservationRoutes.ts';
+import orderRoutes from './routes/orderRoutes.ts';
 
 const app: Express = express();
 app.use(cors({
@@ -12,6 +13,7 @@ app.use(cors({
 app.use(express.json());
 app.use('/api/drinks', drinkRoutes);
 app.use('/api/reservations', reservationRoutes);
+app.use('/api/orders', orderRoutes);
 const PORT = 3000;
 
 async function startServer() {
