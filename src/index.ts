@@ -1,4 +1,6 @@
 import express, { type Express} from 'express';
+import session from 'express-session';
+import { randomBytes } from 'node:crypto';
 import { connectDb } from './config/db.ts';
 import cors from 'cors';
 import drinkRoutes, { syncDrinksAtStartup } from './routes/drinkRoutes.ts';
@@ -7,10 +9,30 @@ import orderRoutes from './routes/orderRoutes.ts';
 
 const app: Express = express();
 app.use(cors({
-    origin: 'http://localhost:4200'
+    origin: 'http://localhost:4200',
+    credentials: true
 }));
 
 app.use(express.json());
+const sessionSecret = process.env.SESSION_SECRET;
+
+if (process.env.NODE_ENV === 'production' && !sessionSecret) {
+    throw new Error('SESSION_SECRET must be configured in production');
+}
+
+app.use(session({
+    name: 'restaurant.sid',
+    secret: sessionSecret ?? randomBytes(32).toString('hex'),
+    resave: false,
+    saveUninitialized: false,
+    cookie: {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: process.env.NODE_ENV === 'production',
+        maxAge: 8 * 60 * 60 * 1000
+    }
+}));
+
 app.use('/api/drinks', drinkRoutes);
 app.use('/api/reservations', reservationRoutes);
 app.use('/api/orders', orderRoutes);

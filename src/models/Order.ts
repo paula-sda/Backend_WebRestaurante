@@ -12,7 +12,6 @@ export interface OrderItem {
 export interface Order {
     orderNumber: string;
     reservationId: Types.ObjectId;
-    reservationCode: string;
     tableNumber: number;
     items: OrderItem[];
     total: number;
@@ -55,10 +54,6 @@ const orderSchema = new Schema<Order>({
     reservationId: {
         type: Schema.Types.ObjectId,
         ref: 'Reservation',
-        required: true
-    },
-    reservationCode: {
-        type: String,
         required: true
     },
     tableNumber: {

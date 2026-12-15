@@ -4,19 +4,28 @@ import { readFile } from 'node:fs/promises';
 
 import { ReservationModel } from '../models/Reservation.ts';
 
-import {generateReservationCode, generateConfirmationToken, hashConfirmationToken} from '../services/reservationSecurityService.ts';
+import {
+    generateReservationCode,
+    generateConfirmationToken,
+    hashConfirmationToken,
+    hashReservationCode,
+    compareReservationCode
+} from '../services/reservationSecurityService.ts';
 
-import { sendReservationRequest, sendReservationConfirmed} from '../services/emailService.ts';
+import {
+    sendReservationRequest,
+    sendReservationConfirmed
+} from '../services/emailService.ts';
 
 const router = Router();
 
 
-// Validaar el acceso del cliente mediante email, código de reserva y número de mesa
+// Validar el acceso del cliente mediante email, código de reserva y número de mesa
 router.post('/login', async (req: Request, res: Response) => {
     try {
         const { email, reservationCode, tableNumber } = req.body;
 
-        // validar que todos los campos estén rellenos
+        // Validar que todos los campos estén rellenos
         if (!email || !reservationCode || !tableNumber) {
             return res.status(400).json({
                 message: 'All login fields are required'
@@ -27,10 +36,10 @@ router.post('/login', async (req: Request, res: Response) => {
         const normalizedCode = String(reservationCode).trim().toUpperCase();
         const parsedTableNumber = Number(tableNumber);
 
-        // validar el formato del email, código de reserva y número de mesa
+        // Validar el formato de los datos
         if (
             !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) ||
-            !/^RDM-[A-F0-9]{6}$/.test(normalizedCode) ||
+            !/^RDM-[A-F0-9]{16}$/.test(normalizedCode) ||
             !Number.isInteger(parsedTableNumber) ||
             parsedTableNumber < 1 ||
             parsedTableNumber > 10
@@ -40,7 +49,7 @@ router.post('/login', async (req: Request, res: Response) => {
             });
         }
 
-        // recoger la fecha actual en formato YYYY-MM-DD para comparar con la fecha de la reserva
+        // Recoger la fecha actual en formato YYYY-MM-DD
         const today = new Intl.DateTimeFormat('en-CA', {
             timeZone: 'Europe/Madrid',
             year: 'numeric',
@@ -48,13 +57,29 @@ router.post('/login', async (req: Request, res: Response) => {
             day: '2-digit'
         }).format(new Date());
 
-        // encontrar la reserva confirmada en la base de datos
-        const reservation = await ReservationModel.findOne({
+        // Buscar las reservas confirmadas del cliente para hoy
+        const reservations = await ReservationModel.find({
             email: normalizedEmail,
-            reservationCode: normalizedCode,
             date: today,
-            status: 'confirmed'
+            status: 'confirmed',
+            reservationCodeHash: { $exists: true }
         });
+
+        // Comprobar el código introducido con cada hash
+        let reservation = null;
+
+        for (const candidate of reservations) {
+            if (
+                candidate.reservationCodeHash &&
+                await compareReservationCode(
+                    normalizedCode,
+                    candidate.reservationCodeHash
+                )
+            ) {
+                reservation = candidate;
+                break;
+            }
+        }
 
         if (!reservation) {
             return res.status(401).json({
@@ -62,12 +87,20 @@ router.post('/login', async (req: Request, res: Response) => {
             });
         }
 
+        await new Promise<void>((resolve, reject) => {
+            req.session.regenerate(error => error ? reject(error) : resolve());
+        });
+
+        req.session.reservationId = reservation._id.toString();
+        req.session.customerName = reservation.name;
+        req.session.email = reservation.email;
+        req.session.tableNumber = parsedTableNumber;
+
         return res.status(200).json({
             message: 'Login successful',
             customer: {
                 name: reservation.name,
                 email: reservation.email,
-                reservationCode: reservation.reservationCode,
                 tableNumber: parsedTableNumber
             }
         });
@@ -79,6 +112,19 @@ router.post('/login', async (req: Request, res: Response) => {
             message: 'Could not validate customer access'
         });
     }
+});
+
+// Cerrar la sesión del cliente
+router.post('/logout', async (req: Request, res: Response) => {
+    req.session.destroy(error => {
+        if (error) {
+            console.error('Error closing customer session:', error);
+            return res.status(500).json({ message: 'Could not close the session' });
+        }
+
+        res.clearCookie('restaurant.sid');
+        return res.status(200).json({ message: 'Logout successful' });
+    });
 });
 
 
@@ -108,18 +154,11 @@ router.post('/', async (req: Request, res: Response) => {
             });
         }
 
-        // generar un código de reserva único
-        let reservationCode = '';
-
-        do {
-            reservationCode = generateReservationCode();
-        } while (await ReservationModel.exists({ reservationCode }));
-
-        // Generate the confirmation token.
+        // Generar el token de confirmación
         const confirmationToken = generateConfirmationToken();
         const confirmationTokenHash = hashConfirmationToken(confirmationToken);
 
-        // guardar la reserva en la base de datos con estado "pendiente"
+        // Guardar la reserva con estado pendiente
         const reservation = await ReservationModel.create({
             date,
             hour,
@@ -127,7 +166,6 @@ router.post('/', async (req: Request, res: Response) => {
             name: String(name).trim(),
             email: normalizedEmail,
             phone: String(phone).trim(),
-            reservationCode,
             confirmationTokenHash,
             status: 'pending',
             confirmedAt: null
@@ -140,7 +178,7 @@ router.post('/', async (req: Request, res: Response) => {
             throw new Error('BACKEND_URL is not configured');
         }
 
-        // construir el enlace de confirmación con el token
+        // Construir el enlace de confirmación
         const confirmationUrl = new URL(
             '/api/reservations/confirm',
             backendUrl
@@ -148,7 +186,7 @@ router.post('/', async (req: Request, res: Response) => {
 
         confirmationUrl.searchParams.set('token', confirmationToken);
 
-        // Enviar primer email con el enlace de confirmación
+        // Enviar el primer correo con el enlace de confirmación
         try {
             await sendReservationRequest(
                 {
@@ -180,7 +218,7 @@ router.post('/', async (req: Request, res: Response) => {
 });
 
 
-// confirmar la reserva mediante el enlace de confirmación
+// Confirmar la reserva mediante el enlace del correo
 router.get('/confirm', async (req: Request, res: Response) => {
     try {
         const token = req.query.token;
@@ -191,7 +229,7 @@ router.get('/confirm', async (req: Request, res: Response) => {
             );
         }
 
-        // encontrar el token de confirmación en la base de datos
+        // Buscar el token de confirmación
         const tokenHash = hashConfirmationToken(token);
 
         const reservation = await ReservationModel.findOne({
@@ -205,13 +243,19 @@ router.get('/confirm', async (req: Request, res: Response) => {
             );
         }
 
-        // confirmar la reserva y actualizar el estado
+        // Generar el código de reserva
+        const reservationCode = generateReservationCode();
+
+        // Generar el hash del código con bcrypt
+        reservation.reservationCodeHash = await hashReservationCode(reservationCode);
+
+        // Confirmar la reserva
         reservation.status = 'confirmed';
         reservation.confirmedAt = new Date();
 
         await reservation.save();
 
-        // Send the second email with the reservation code.
+        // Enviar el segundo correo con el código original
         await sendReservationConfirmed(
             {
                 email: reservation.email,
@@ -221,10 +265,10 @@ router.get('/confirm', async (req: Request, res: Response) => {
                 personas: reservation.persons,
                 telefono: reservation.phone
             },
-            reservation.reservationCode
+            reservationCode
         );
 
-        // ir a la página reserva confirmada
+        // Mostrar la página de reserva confirmada
         const html = await readFile(
             new URL('../views/reservationConfirmed.html', import.meta.url),
             'utf8'
@@ -235,7 +279,9 @@ router.get('/confirm', async (req: Request, res: Response) => {
     } catch (error) {
         console.error('Error confirming reservation:', error);
 
-        return res.status(500).send('An error occurred while confirming the reservation.');
+        return res.status(500).send(
+            'An error occurred while confirming the reservation.'
+        );
     }
 });
 

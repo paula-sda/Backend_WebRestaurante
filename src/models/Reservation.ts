@@ -8,7 +8,7 @@ export interface Reservation {
     name: string;
     email: string;
     phone: string;
-    reservationCode: string;
+    reservationCodeHash?: string;
     confirmationTokenHash: string;
     status: 'pending' | 'confirmed';
     confirmedAt: Date | null;
@@ -39,10 +39,13 @@ const reservationSchema = new Schema<Reservation>({
         type: String,
         required: true
     },
-    reservationCode: {
+    reservationCodeHash: {
         type: String,
-        required: true,
-        unique: true
+        // La reserva se crea como pending y recibe el código al confirmarse.
+        // sparse permite varias reservas pendientes sin hash.
+        required: false,
+        unique: true,
+        sparse: true
     },
     confirmationTokenHash: {
         type: String,
