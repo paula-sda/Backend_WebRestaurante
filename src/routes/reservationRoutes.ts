@@ -87,10 +87,16 @@ router.post('/login', async (req: Request, res: Response) => {
             });
         }
 
+        // Conservar un borrador anónimo al regenerar la sesión tras el login.
+        const reservationDraft = req.session.reservationDraft;
+
         await new Promise<void>((resolve, reject) => {
             req.session.regenerate(error => error ? reject(error) : resolve());
         });
 
+        if (reservationDraft) {
+            req.session.reservationDraft = reservationDraft;
+        }
         req.session.reservationId = reservation._id.toString();
         req.session.customerName = reservation.name;
         req.session.email = reservation.email;
@@ -124,6 +130,88 @@ router.post('/logout', async (req: Request, res: Response) => {
 
         res.clearCookie('restaurant.sid');
         return res.status(200).json({ message: 'Logout successful' });
+    });
+});
+
+
+// Recuperar el borrador de reserva de esta sesión
+router.get('/draft', (req: Request, res: Response) => {
+    return res.status(200).json({
+        draft: req.session.reservationDraft ?? null
+    });
+});
+
+
+// Guardar o actualizar parcialmente el borrador de reserva
+router.put('/draft', (req: Request, res: Response) => {
+    const body: unknown = req.body;
+
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return res.status(400).json({ message: 'Invalid reservation draft' });
+    }
+
+    const input = body as Record<string, unknown>;
+    const draft: NonNullable<Request['session']['reservationDraft']> = {
+        ...(req.session.reservationDraft ?? {}),
+        updatedAt: new Date().toISOString()
+    };
+    const stringFields = ['date', 'hour', 'name', 'email', 'phone'] as const;
+    const maxLengths = { date: 10, hour: 5, name: 100, email: 254, phone: 30 };
+
+    for (const field of stringFields) {
+        if (!(field in input)) continue;
+        const value = input[field];
+
+        if (typeof value !== 'string' || value.length > maxLengths[field]) {
+            return res.status(400).json({ message: `Invalid ${field} in reservation draft` });
+        }
+
+        draft[field] = value.trim();
+    }
+
+    if ('persons' in input) {
+        const value = input.persons;
+
+        if (value === null || value === '') {
+            delete draft.persons;
+        } else {
+            if (typeof value !== 'number' && typeof value !== 'string') {
+                return res.status(400).json({ message: 'Invalid persons in reservation draft' });
+            }
+
+            const persons = Number(value);
+            if (!Number.isInteger(persons) || persons < 1 || persons > 6) {
+                return res.status(400).json({ message: 'Invalid persons in reservation draft' });
+            }
+            draft.persons = persons;
+        }
+    }
+
+    draft.updatedAt = new Date().toISOString();
+    req.session.reservationDraft = draft;
+
+    return req.session.save(error => {
+        if (error) {
+            console.error('Error saving reservation draft:', error);
+            return res.status(500).json({ message: 'Could not save reservation draft' });
+        }
+
+        return res.status(200).json({ message: 'Reservation draft saved' });
+    });
+});
+
+
+// Borrar el borrador sin cerrar la sesión de login
+router.delete('/draft', (req: Request, res: Response) => {
+    delete req.session.reservationDraft;
+
+    return req.session.save(error => {
+        if (error) {
+            console.error('Error deleting reservation draft:', error);
+            return res.status(500).json({ message: 'Could not delete reservation draft' });
+        }
+
+        return res.status(200).json({ message: 'Reservation draft deleted' });
     });
 });
 
@@ -203,6 +291,8 @@ router.post('/', async (req: Request, res: Response) => {
             await reservation.deleteOne();
             throw error;
         }
+
+        delete req.session.reservationDraft;
 
         return res.status(201).json({
             message: 'Reservation request received. Check your email to confirm it.'
