@@ -1,7 +1,22 @@
 
 import mongoose, { Schema } from 'mongoose';
 
-const drinkIngredientSchema = new Schema(
+export interface DrinkIngredient {
+    name: string;
+    image: string;
+}
+
+export interface DrinkData {
+    idDrink: string;
+    strDrink: string;
+    strAlcoholic: string;
+    strDrinkThumb: string;
+    price: number;
+    ingredients: DrinkIngredient[];
+    local: boolean;
+}
+
+const drinkIngredientSchema = new Schema<DrinkIngredient>(
     {
         name: {
             type: String,
@@ -15,7 +30,7 @@ const drinkIngredientSchema = new Schema(
     { _id: false }
 );
 
-const drinkSchema = new Schema(
+const drinkSchema = new Schema<DrinkData>(
     {
         idDrink: {
             type: String,
@@ -52,4 +67,4 @@ const drinkSchema = new Schema(
     }
 );
 
-export const Drink = mongoose.model('Drink', drinkSchema);
+export const Drink = mongoose.model<DrinkData>('Drink', drinkSchema);

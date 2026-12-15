@@ -1,7 +1,12 @@
 
 import mongoose, { Schema } from 'mongoose';
 
-const syncStateSchema = new Schema({
+export interface SyncStateData {
+    name: string;
+    lastCheckedAt: Date | null;
+}
+
+const syncStateSchema = new Schema<SyncStateData>({
     name: {
         type: String,
         required: true,
@@ -13,4 +18,4 @@ const syncStateSchema = new Schema({
     }
 });
 
-export const SyncState = mongoose.model('SyncState', syncStateSchema);
+export const SyncState = mongoose.model<SyncStateData>('SyncState', syncStateSchema);
